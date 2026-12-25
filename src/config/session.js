@@ -49,6 +49,7 @@ function loadSession(sessionId) {
         return;
     }
 
+    session.sessionId = row.session_id;
     session.authToken = row.auth_token;
     session.user = row.session_data
         ? parseSession(JSON.parse(row.session_data))
@@ -59,19 +60,16 @@ function loadSession(sessionId) {
             session.user?.employeeName
         }`
     );
-}
 
-function loadAndReturnSession(sessionId) {
-    loadSession(sessionId);
     return session;
 }
 
-function getSession(sessionId) {
+function getSession() {
     return session;
 }
 
 module.exports = {
     parseSession,
-    loadAndReturnSession,
+    loadSession,
     getSession
 };

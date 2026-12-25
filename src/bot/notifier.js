@@ -3,6 +3,7 @@ require('dotenv').config();
 const { db } = require('../config/database');
 const { formatDateTime, sanitizeText } = require('../utils/format');
 const { sendText } = require('./whatsapp');
+const { enqueueMessage } = require('../services/messageQueue');
 
 const getGroupsByUserId = db.prepare(`
     SELECT *
@@ -32,7 +33,7 @@ function formatKeluhanBaru(keluhan) {
     ].join('\n');
 }
 
-function formatReminder(keluhan) {
+function formatReminderKeluhan(keluhan) {
     return [
         '⚠️ *REMINDER KELUHAN*',
         '',
@@ -56,7 +57,7 @@ function formatReminder(keluhan) {
     ].join('\n');
 }
 
-function formatStatusChange(keluhan) {
+function formatKeluhanStatusBerubah(keluhan) {
     return [
         'ℹ️ *STATUS KELUHAN BERUBAH*',
         '',
@@ -94,7 +95,7 @@ function formatGangguanBaru(gangguan) {
     ].join('\n');
 }
 
-function formatGangguanStatusChange(gangguan) {
+function formatGangguanStatusBerubah(gangguan) {
     return [
         'ℹ️ *STATUS GANGGUAN BERUBAH*',
         '',
@@ -148,38 +149,64 @@ async function broadcast(userId, text, label) {
 }
 
 function notifyKeluhanBaru(userId, keluhan) {
-    return broadcast(userId, formatKeluhanBaru(keluhan), 'Keluhan Baru');
+    return enqueueMessage(
+        userId,
+        formatKeluhanBaru(keluhan),
+        'Keluhan Baru',
+        `keluhan-baru:${keluhan.no_laporan}`,
+        'keluhan',
+    );
 }
 
-function notifyReminder(userId, keluhan) {
-    return broadcast(userId, formatReminder(keluhan), 'Reminder');
+function reminderKeluhan(userId, keluhan, reminderKey) {
+    return enqueueMessage(
+        userId,
+        formatReminderKeluhan(keluhan),
+        'Reminder Keluhan',
+        reminderKey || `keluhan-reminder:${keluhan.no_laporan}`,
+        'keluhan'
+    );
 }
 
-function notifyStatusChange(userId, keluhan) {
-    return broadcast(userId, formatStatusChange(keluhan), 'Status Berubah');
+function notifyKeluhanStatusBerubah(userId, keluhan) {
+    return enqueueMessage(
+        userId,
+        formatKeluhanStatusBerubah(keluhan),
+        'Status Keluhan Berubah',
+        `keluhan-status:${keluhan.no_laporan}:${keluhan.status_akhir}`,
+        'keluhan'
+    );
 }
 
 function notifyGangguanBaru(userId, gangguan) {
-    return broadcast(userId, formatGangguanBaru(gangguan), 'Gangguan Baru');
+    return enqueueMessage(
+        userId,
+        formatGangguanBaru(gangguan),
+        'Gangguan Baru',
+        `gangguan-baru:${gangguan.no_laporan}`,
+        'gangguan'
+    );
 }
 
-function notifyGangguanStatusChange(userId, gangguan) {
-    return broadcast(
+function notifyGangguanStatusBerubah(userId, gangguan) {
+    return enqueueMessage(
         userId,
-        formatGangguanStatusChange(gangguan),
-        'Status Gangguan Berubah'
+        formatGangguanStatusBerubah(gangguan),
+        'Status Gangguan Berubah',
+        `gangguan-status:${gangguan.no_laporan}:${gangguan.status_akhir}`,
+        'gangguan'
     );
 }
 
 module.exports = {
     notifyKeluhanBaru,
-    notifyReminder,
-    notifyStatusChange,
+    reminderKeluhan,
+    notifyKeluhanStatusBerubah,
     notifyGangguanBaru,
-    notifyGangguanStatusChange,
+    notifyGangguanStatusBerubah,
     formatKeluhanBaru,
-    formatReminder,
-    formatStatusChange,
+    formatReminderKeluhan,
+    formatKeluhanStatusBerubah,
     formatGangguanBaru,
-    formatGangguanStatusChange
+    formatGangguanStatusBerubah
 };

@@ -21,19 +21,60 @@ const {
     formatDateTime,
     sanitizeText
 } = require('../utils/format');
-const { sendText } = require('./whatsapp');
+const { enqueueMessage } = require('../services/messageQueue');
+
+const getEnabledWhatsAppGroups = db.prepare(`
+    SELECT chat_id, notification_type
+    FROM whatsapp_groups
+    WHERE enabled = 1
+`);
+
+const WHATSAPP_GROUP_CACHE_TTL_MS =
+    Number(process.env.WHATSAPP_GROUP_CACHE_TTL_MS) || 60 * 1000;
 
 const NO_LAPORAN_PATTERN = /^[A-Za-z0-9]{5,30}$/;
 const LIST_LIMIT = process.env.POLL_LIMIT;
 
-function isCommandAllowed(chatId) {
-    const row = db
-        .prepare(
-            'SELECT * FROM whatsapp_groups WHERE enabled = 1 AND chat_id = ? LIMIT 1'
-        )
-        .get(chatId);
+let whatsappGroupCache = null;
+let whatsappGroupCacheLoadedAt = 0;
 
-    return !!row;
+function getWhatsAppGroupCache() {
+    const now = Date.now();
+
+    if (
+        whatsappGroupCache &&
+        now - whatsappGroupCacheLoadedAt < WHATSAPP_GROUP_CACHE_TTL_MS
+    ) {
+        return whatsappGroupCache;
+    }
+
+    whatsappGroupCache = new Map();
+
+    for (const group of getEnabledWhatsAppGroups.all()) {
+        whatsappGroupCache.set(group.chat_id, group.notification_type);
+    }
+
+    whatsappGroupCacheLoadedAt = now;
+    return whatsappGroupCache;
+}
+
+function invalidateWhatsAppGroupCache() {
+    whatsappGroupCache = null;
+    whatsappGroupCacheLoadedAt = 0;
+}
+
+function isCommandAllowed(chatId, notificationType = null) {
+    const groupType = getWhatsAppGroupCache().get(chatId);
+
+    if (!groupType) {
+        return false;
+    }
+
+    if (!notificationType) {
+        return true;
+    }
+
+    return groupType === 'all' || groupType === notificationType;
 }
 
 function isKeluhanOpenStatus(status) {
@@ -96,13 +137,15 @@ function formatTransactionHistory(items, { includeRegu = false } = {}) {
 }
 
 async function getOpenKeluhan() {
-    const sessionData = getSession(process.env.SESSION_ID);
-    const baseParams = resolveSessionDefaults(sessionData, {
-        token: sessionData?.authToken,
-        idUid: sessionData?.user?.idUid,
-        userId: sessionData?.user?.userId,
-        idUlp: sessionData?.user?.idUlp
+    const session = getSession();
+
+    const baseParams = resolveSessionDefaults(session, {
+        token: session?.authToken,
+        idUid: session?.user?.idUid,
+        userId: session?.user?.userId,
+        idUlp: session?.user?.idUlp
     });
+    
     const dates = resolveDefaultDateRange({
         tanggalMulai: undefined,
         tanggalSelesai: undefined,
@@ -160,13 +203,15 @@ function formatKeluhanList({ rows, totalOpen, truncated }) {
 }
 
 async function getDetailKeluhan(noLaporan) {
-    const sessionData = getSession(process.env.SESSION_ID);
-    const baseParams = resolveSessionDefaults(sessionData, {
-        token: sessionData?.authToken,
-        idUid: sessionData?.user?.idUid,
-        userId: sessionData?.user?.userId,
-        idUlp: sessionData?.user?.idUlp
+    const session = getSession();
+
+    const baseParams = resolveSessionDefaults(session, {
+        token: session?.authToken,
+        idUid: session?.user?.idUid,
+        userId: session?.user?.userId,
+        idUlp: session?.user?.idUlp
     });
+
     const dates = resolveDefaultDateRange({
         tanggalMulai: undefined,
         tanggalSelesai: undefined,
@@ -225,13 +270,14 @@ function formatDetailKeluhan(row) {
 }
 
 async function getOpenGangguan() {
-    const sessionData = getSession(process.env.SESSION_ID);
-    const baseParams = resolveSessionDefaults(sessionData, {
-        token: sessionData?.authToken,
-        idUid: sessionData?.user?.idUid,
-        userId: sessionData?.user?.userId,
-        idUlp: sessionData?.user?.idUlp,
-        idPosko: sessionData?.user?.idPosko
+    const session = getSession();
+
+    const baseParams = resolveSessionDefaults(session, {
+        token: session?.authToken,
+        idUid: session?.user?.idUid,
+        userId: session?.user?.userId,
+        idUlp: session?.user?.idUlp,
+        idPosko: session?.user?.idPosko
     });
 
     const dates = resolveDefaultDateRange({
@@ -291,13 +337,14 @@ function formatGangguanList({ rows, totalOpen, truncated }) {
 }
 
 async function getDetailGangguan(noLaporan) {
-    const sessionData = getSession(process.env.SESSION_ID);
-    const baseParams = resolveSessionDefaults(sessionData, {
-        token: sessionData?.authToken,
-        idUid: sessionData?.user?.idUid,
-        userId: sessionData?.user?.userId,
-        idUlp: sessionData?.user?.idUlp,
-        idPosko: sessionData?.user?.idPosko
+    const session = getSession();
+
+    const baseParams = resolveSessionDefaults(session, {
+        token: session?.authToken,
+        idUid: session?.user?.idUid,
+        userId: session?.user?.userId,
+        idUlp: session?.user?.idUlp,
+        idPosko: session?.user?.idPosko
     });
 
     const dates = resolveDefaultDateRange({
@@ -362,10 +409,7 @@ function formatDetailGangguan(row) {
  * @param {string} input.chatId
  * @param {string} input.text
  * @param {string|null} [input.incomingSession] - nilai `session` dari body
- *   webhook WAHA (event.session), apa adanya, boleh null/undefined.
- *   Resolusi menjadi nama session yang dipakai untuk membalas dilakukan
- *   SEKALI di sini lewat resolveSessionName(), lalu diteruskan sebagai
- *   nilai pasti ke seluruh pemanggilan sendText di bawah.
+ *   webhook WAHA (event.session).
  */
 async function handleCommand({ chatId, text, incomingSession = null }) {
     if (!isCommandAllowed(chatId)) {
@@ -385,27 +429,60 @@ async function handleCommand({ chatId, text, incomingSession = null }) {
     const parts = trimmed.split(/\s+/);
     const command = parts[0].toLowerCase();
 
-    const sessionName = incomingSession;
+    const session = getSession();
+    const userId = session?.user?.userId || null;
 
     switch (command) {
         case '/help': {
-            await sendText(chatId, helpMessage(), sessionName);
+            enqueueMessage(
+                userId,
+                helpMessage(),
+                'Help Command Response',
+                null,
+                'all',
+                100,
+                chatId
+            );
 
             return true;
         }
 
         case '/keluhan': {
+            if (!isCommandAllowed(chatId, 'keluhan')) {
+                return false;
+            }
+
             const message = formatKeluhanList(await getOpenKeluhan());
 
-            await sendText(chatId, message, sessionName);
+            enqueueMessage(
+                userId,
+                message,
+                'Open Keluhan Command Response',
+                null,
+                'all',
+                100,
+                chatId
+            );
 
             return true;
         }
 
         case '/gangguan': {
+            if (!isCommandAllowed(chatId, 'gangguan')) {
+                return false;
+            }
+
             const message = formatGangguanList(await getOpenGangguan());
 
-            await sendText(chatId, message, sessionName);
+            enqueueMessage(
+                userId,
+                message,
+                'Open Gangguan Command Response',
+                null,
+                'all',
+                100,
+                chatId
+            );
 
             return true;
         }
@@ -414,21 +491,32 @@ async function handleCommand({ chatId, text, incomingSession = null }) {
             const noLaporan = parts[1];
 
             if (!noLaporan || !NO_LAPORAN_PATTERN.test(noLaporan)) {
-                await sendText(
-                    chatId,
+                enqueueMessage(
+                    userId,
                     [
                         '❌ Format command salah.',
                         '',
                         'Gunakan:',
                         '/detail <no_laporan>'
                     ].join('\n'),
-                    sessionName
+                    'Format Command Salah Response',
+                    null,
+                    'all',
+                    100,
+                    chatId
                 );
 
                 return true;
             }
 
             const prefix = String(noLaporan).slice(0, 1).toUpperCase();
+
+            if (
+                (prefix === 'G' && !isCommandAllowed(chatId, 'gangguan')) ||
+                (prefix !== 'G' && !isCommandAllowed(chatId, 'keluhan'))
+            ) {
+                return false;
+            }
 
             let row = null;
             let message = '';
@@ -441,20 +529,32 @@ async function handleCommand({ chatId, text, incomingSession = null }) {
                 message = formatDetailKeluhan(row);
             }
 
-            await sendText(chatId, message, sessionName);
+            enqueueMessage(
+                userId,
+                message,
+                'Detail Transaksi Command Response',
+                null,
+                'all',
+                100,
+                chatId
+            );
 
             return true;
         }
 
         default: {
-            await sendText(
-                chatId,
+            enqueueMessage(
+                userId,
                 [
                     '❓ Command tidak dikenal.',
                     '',
                     'Gunakan */help* untuk melihat command yang tersedia.'
                 ].join('\n'),
-                sessionName
+                'Command Tidak Dikenal Response',
+                null,
+                'all',
+                100,
+                chatId
             );
 
             return true;
@@ -475,5 +575,6 @@ module.exports = {
     helpMessage,
     isKeluhanOpenStatus,
     isGangguanOpenStatus,
-    isCommandAllowed
+    isCommandAllowed,
+    invalidateWhatsAppGroupCache
 };

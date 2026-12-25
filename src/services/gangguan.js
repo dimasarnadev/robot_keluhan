@@ -12,6 +12,7 @@ const STATUS_GANGGUAN = [
     'Nyala',
     'Nyala Sementara',
     'Selesai',
+    'Selesai(PEMADAMAN TERENCANA)',
     'Selesai(PEMADAMAN MELUAS)',
     'Selesai(GANGGUAN SISTEM)',
     'Dibatalkan'
@@ -22,6 +23,7 @@ const CLOSE_STATUS_GANGGUAN = [
     'Nyala',
     'Nyala Sementara',
     'Selesai',
+    'Selesai(PEMADAMAN TERENCANA)',
     'Selesai(PEMADAMAN MELUAS)',
     'Selesai(GANGGUAN SISTEM)'
 ];

@@ -9,7 +9,7 @@ const helmet = require('helmet');
 const swaggerUi = require('swagger-ui-express');
 
 const { db } = require('./config/database');
-const { loadAndReturnSession } = require('./config/session');
+const { loadSession } = require('./config/session');
 
 const authRoutes = require('./api/auth');
 const keluhanRoutes = require('./api/keluhan');
@@ -53,7 +53,7 @@ app.use(
 
 app.use(express.json({ limit: '100kb' }));
 
-const session = loadAndReturnSession(process.env.SESSION_ID);
+const session = loadSession(process.env.SESSION_ID);
 
 // Batasi percobaan login (mencegah brute force).
 app.use(

@@ -66,16 +66,9 @@ async function sendText(chatId, text, sessionName) {
 
     await startTyping(chatId, sessionName);
 
-    try {
-        await sleep(typingDelay);
-    } finally {
-        // Tetap dilakukan walaupun terjadi error pada delay.
-        try {
-            await stopTyping(chatId, sessionName);
-        } catch (error) {
-            console.error('⚠️ Gagal stop typing:', error.message);
-        }
-    }
+    await sleep(typingDelay);
+
+    await stopTyping(chatId, sessionName);
 
     console.log(`📤 WAHA sendText → ${chatId}`);
 
